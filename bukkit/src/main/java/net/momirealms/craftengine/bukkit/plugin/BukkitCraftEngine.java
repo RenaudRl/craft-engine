@@ -68,9 +68,9 @@ import java.io.*;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -78,13 +78,16 @@ import java.util.zip.ZipInputStream;
 public final class BukkitCraftEngine extends CraftEngine {
     private static final String COMPATIBILITY_CLASS = "net.momirealms.craftengine.bukkit.compatibility.BukkitCompatibilityManager";
     private static BukkitCraftEngine instance;
-    private final List<AntiGriefCompatibility> antiGriefProviders = new ArrayList<>(1);
+    private final List<AntiGriefCompatibility> antiGriefProviders = new CopyOnWriteArrayList<>();
     private final Path dataFolderPath;
     private SchedulerTask tickTask;
     private SchedulerTask asyncTickTask;
     private boolean successfullyLoaded = false;
     private boolean successfullyEnabled = false;
-    private AntiGriefLib antiGrief;
+    // volatile: providers are (un)registered from addon load threads while region threads call antiGriefProvider()
+    private volatile AntiGriefLib antiGrief;
+    // guards the provider list mutation, the invalidation and the build together (see antiGriefProvider())
+    private final Object antiGriefLock = new Object();
     private JavaPlugin javaPlugin;
     private ServerEventListener serverEventListener;
 
@@ -526,12 +529,41 @@ public final class BukkitCraftEngine extends CraftEngine {
      * @param provider protection provider
      */
     public void registerProtectionProvider(AntiGriefCompatibility provider) {
-        this.antiGriefProviders.add(provider);
-        this.antiGrief = null;
+        synchronized (this.antiGriefLock) {
+            this.antiGriefProviders.add(provider);
+            this.antiGrief = null;
+        }
     }
 
+    /**
+     * Withdraws a provider added with {@link #registerProtectionProvider}, so an addon that reloads can
+     * replace its provider instead of stacking a second one (and keeping its old classloader alive).
+     *
+     * @param provider the exact instance that was registered
+     * @return {@code true} if it was registered
+     */
+    public boolean unregisterProtectionProvider(AntiGriefCompatibility provider) {
+        synchronized (this.antiGriefLock) {
+            boolean removed = this.antiGriefProviders.remove(provider);
+            if (removed) {
+                this.antiGrief = null;
+            }
+            return removed;
+        }
+    }
+
+    /**
+     * The merged protection checker. The read of a built value is lock-free; building and invalidation share
+     * {@link #antiGriefLock}, so a region thread cannot publish a checker built from a provider list that a
+     * concurrent register/unregister has just invalidated.
+     */
     public AntiGriefLib antiGriefProvider() {
-        if (this.antiGrief == null) {
+        AntiGriefLib current = this.antiGrief;
+        if (current != null) return current;
+        // Not unit-tested: building an AntiGriefLib needs a live JavaPlugin; the lock covers the whole check-build-publish.
+        synchronized (this.antiGriefLock) {
+            current = this.antiGrief;
+            if (current != null) return current;
             AntiGriefLib.Builder builder = AntiGriefLib.builder(this.javaPlugin)
                     .ignoreOP(true)
                     .silentLogs(false)
@@ -539,8 +571,9 @@ public final class BukkitCraftEngine extends CraftEngine {
             for (AntiGriefCompatibility compatibility : this.antiGriefProviders) {
                 builder.register(compatibility);
             }
-            this.antiGrief = builder.build();
+            current = builder.build();
+            this.antiGrief = current;
+            return current;
         }
-        return this.antiGrief;
     }
 }

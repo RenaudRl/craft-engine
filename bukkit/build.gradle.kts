@@ -42,6 +42,10 @@ dependencies {
     testImplementation(libs.byte.buddy)
     testImplementation(libs.paper.api)
     testImplementation(project(":core"))
+    // Writable-sign tests: DyeColor/adventure (paper-api), sparrow NBT and joml, none of which :core exposes at compile time.
+    paperServer(project, JavaPlugin.TEST_IMPLEMENTATION_CONFIGURATION_NAME)
+    nbt(project, JavaPlugin.TEST_IMPLEMENTATION_CONFIGURATION_NAME)
+    common(project, JavaPlugin.TEST_IMPLEMENTATION_CONFIGURATION_NAME)
     testCompileOnly(project(":bukkit:proxy"))
     testRuntimeOnly(libs.junit.platform.launcher)
 }
