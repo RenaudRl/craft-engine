@@ -2,6 +2,7 @@ package net.momirealms.craftengine.core.item.recipe;
 
 import net.momirealms.craftengine.core.item.AbstractItemManager;
 import net.momirealms.craftengine.core.item.ItemDefinition;
+import net.momirealms.craftengine.core.item.ItemSelector;
 import net.momirealms.craftengine.core.item.recipe.input.RecipeInput;
 import net.momirealms.craftengine.core.item.recipe.result.CustomRecipeResult;
 import net.momirealms.craftengine.core.pack.Pack;
@@ -127,7 +128,7 @@ public abstract class AbstractRecipeManager implements RecipeManager {
         if (this.byId.containsKey(recipe.id())) return;
         this.byType.computeIfAbsent(recipe.type(), k -> new ArrayList<>()).add(recipe);
         this.byId.put(recipe.id(), recipe);
-        if (recipe instanceof CustomBrewingRecipe brewingRecipe) {
+        if (!VersionHelper.isOrAbove26_3 && recipe instanceof CustomBrewingRecipe brewingRecipe) {
             this.brewingRecipes.add(brewingRecipe);
         } else {
             this.nativeRecipes.add(recipe);
@@ -225,10 +226,9 @@ public abstract class AbstractRecipeManager implements RecipeManager {
                         }
                     }
                     for (UniqueKey holder : itemIds) {
-                        Optional<ItemDefinition> optionalCustomItem = itemManager.getItemDefinition(holder.key());
+                        ItemDefinition itemDefinition = itemManager.getItemDefinitionOrNull(holder.key());
                         UniqueKey vanillaItem;
-                        if (optionalCustomItem.isPresent()) {
-                            ItemDefinition itemDefinition = optionalCustomItem.get();
+                        if (itemDefinition != null) {
                             if (itemDefinition.isVanillaItem()) {
                                 vanillaItem = holder;
                             } else {
@@ -259,13 +259,13 @@ public abstract class AbstractRecipeManager implements RecipeManager {
                                 null, null,
                                 CraftingRecipeCategory.MISC,
                                 Ingredient.of(
-                                        List.of(IngredientElement.item(itemId)),
+                                        List.of(ItemSelector.item(itemId)),
                                         Set.of(UniqueKey.create(itemId)),
                                         Set.of(UniqueKey.create(itemDefinition.material())),
                                         !itemDefinition.isVanillaItem()
                                 ),
                                 Ingredient.of(
-                                        List.of(IngredientElement.tag(DYES)),
+                                        List.of(ItemSelector.tag(DYES)),
                                         itemIds,
                                         minecraftItemIds,
                                         hasCustomItem

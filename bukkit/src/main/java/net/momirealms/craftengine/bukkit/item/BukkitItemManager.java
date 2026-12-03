@@ -15,10 +15,12 @@ import net.momirealms.craftengine.bukkit.item.recipe.BukkitRecipeManager;
 import net.momirealms.craftengine.bukkit.plugin.BukkitCraftEngine;
 import net.momirealms.craftengine.bukkit.plugin.user.BukkitServerPlayer;
 import net.momirealms.craftengine.bukkit.util.*;
+import net.momirealms.craftengine.bukkit.util.KeyUtils;
 import net.momirealms.craftengine.core.entity.player.Player;
 import net.momirealms.craftengine.core.item.*;
 import net.momirealms.craftengine.core.item.component.DataComponentKeys;
 import net.momirealms.craftengine.core.item.network.ItemModelMappings;
+import net.momirealms.craftengine.core.item.network.ItemPacketSource;
 import net.momirealms.craftengine.core.item.network.NetworkItemHandler;
 import net.momirealms.craftengine.core.item.processor.ItemProcessor;
 import net.momirealms.craftengine.core.item.recipe.DatapackRecipeResult;
@@ -98,6 +100,7 @@ public final class BukkitItemManager extends AbstractItemManager {
         this.slotChangeListener = VersionHelper.isOrAbove1_20_3 && VersionHelper.hasPaperPatch ? new PaperSlotChangeListener(this) : null;
         this.paperItemEventListener = VersionHelper.hasPaperPatch ? new PaperItemEventListener() : null;
         this.networkItemHandler = VersionHelper.isOrAbove1_20_5 ? new ModernNetworkItemHandler(this) : new LegacyNetworkItemHandler();
+        this.registerGlobalNetworkItemProcessor(Key.ce("common"), 0, VersionHelper.isOrAbove1_20_5 ? new ModernCommonGlobalItemProcessor() : new LegacyCommonGlobalItemProcessor());
         this.registerAllVanillaItems();
         this.bedrockItemHolder = Objects.requireNonNull(RegistryUtils.getHolder(BuiltInRegistriesProxy.ITEM, ResourceKeyProxy.INSTANCE.create(RegistriesProxy.ITEM, KeyUtils.toIdentifier(Key.of("minecraft:bedrock")))));
         this.registerCustomTrimMaterial();
@@ -105,8 +108,8 @@ public final class BukkitItemManager extends AbstractItemManager {
         this.loadItemModelMappings();
         this.emptyItem = wrap(ItemStackProxy.EMPTY);
         this.deserializedItemCache = Caffeine.newBuilder()
-                .maximumSize(4096)
-                .expireAfterAccess(Duration.of(10, ChronoUnit.MINUTES))
+                .maximumSize(8192)
+                .expireAfterAccess(Duration.of(15, ChronoUnit.MINUTES))
                 .scheduler(Scheduler.systemScheduler())
                 .executor(this.plugin.scheduler().async())
                 .build();
@@ -122,7 +125,7 @@ public final class BukkitItemManager extends AbstractItemManager {
                 player.sendCustomPackets(ClientboundCreativeModeTabItemsPacket.create(player));
             }
         }
-        for (ItemDefinition itemDefinition : this.itemDefinitionById.values()) {
+        for (ItemDefinition itemDefinition : loadedItems().values()) {
             if (itemDefinition instanceof BukkitItemDefinition bukkitItemDefinition) {
                 bukkitItemDefinition.initConstantItem();
             }
@@ -192,7 +195,13 @@ public final class BukkitItemManager extends AbstractItemManager {
     @Override
     public Optional<Item> s2c(Item item, @Nullable Player player) {
         if (item.isEmpty()) return Optional.empty();
-        return this.networkItemHandler.s2c(item, player);
+        return this.networkItemHandler.s2c(item, player, ItemPacketSource.GENERIC);
+    }
+
+    @Override
+    public Optional<Item> s2c(Item item, @Nullable Player player, ItemPacketSource source) {
+        if (item.isEmpty()) return Optional.empty();
+        return this.networkItemHandler.s2c(item, player, source);
     }
 
     @Override
@@ -203,7 +212,12 @@ public final class BukkitItemManager extends AbstractItemManager {
 
     public Optional<ItemStack> s2c(ItemStack item, Player player) {
         if (ItemStackUtils.isEmpty(item)) return Optional.empty();
-        return this.networkItemHandler.s2c(wrap(item), player).map(ItemStackUtils::getBukkitStack);
+        return this.networkItemHandler.s2c(wrap(item), player, ItemPacketSource.GENERIC).map(ItemStackUtils::getBukkitStack);
+    }
+
+    public Optional<ItemStack> s2c(ItemStack item, Player player, ItemPacketSource source) {
+        if (ItemStackUtils.isEmpty(item)) return Optional.empty();
+        return this.networkItemHandler.s2c(wrap(item), player, source).map(ItemStackUtils::getBukkitStack);
     }
 
     public Optional<ItemStack> c2s(ItemStack item) {
@@ -479,9 +493,7 @@ public final class BukkitItemManager extends AbstractItemManager {
 
     private Object createTrimMaterial() {
         if (VersionHelper.isOrAbove26_3) {
-            // 26.3: trims are palette-based; the custom material points at a palette named after the asset group.
-            Object paletteId = KeyUtils.toIdentifier(Key.of("minecraft", "trim/" + AbstractPackManager.NEW_TRIM_MATERIAL));
-            return TrimMaterialProxy.INSTANCE.newInstance$26_3(paletteId, ComponentProxy.INSTANCE.empty());
+            return TrimMaterialProxy.INSTANCE.newInstance26_3(KeyUtils.toIdentifier(Key.of("minecraft", "custom")), ComponentProxy.INSTANCE.empty());
         } else if (VersionHelper.isOrAbove1_21_5) {
             Object assetGroup = MaterialAssetGroupProxy.INSTANCE.create("custom");
             return TrimMaterialProxy.INSTANCE.newInstance(assetGroup, ComponentProxy.INSTANCE.empty());
@@ -521,19 +533,20 @@ public final class BukkitItemManager extends AbstractItemManager {
 
     @Override
     public Item fromNBT(CompoundTag tag) {
-        return wrap(ItemStackUtils.parseMinecraftItem(tag, VersionHelper.WORLD_VERSION));
+        return wrap(ItemStackUtils.parseCachedMinecraftItem(tag, VersionHelper.WORLD_VERSION));
     }
 
     @Deprecated
     @Override
     public BukkitItem createCustomWrappedItem(Key id, Player player) {
-        return Optional.ofNullable(itemDefinitionById.get(id)).map(it -> (BukkitItem) it.buildItem(player)).orElse(null);
+        ItemDefinition definition = getItemDefinitionOrNull(id);
+        return definition != null ? (BukkitItem) definition.buildItem(player) : null;
     }
 
     @Deprecated
     @Override
     public BukkitItem createWrappedItem(Key id, @Nullable Player player) {
-        ItemDefinition itemDefinition = this.itemDefinitionById.get(id);
+        ItemDefinition itemDefinition = getItemDefinitionOrNull(id);
         if (itemDefinition != null) {
             return (BukkitItem) itemDefinition.buildItem(player);
         }
@@ -559,17 +572,30 @@ public final class BukkitItemManager extends AbstractItemManager {
         return new BukkitItem((ItemFactory<BukkitItemWrapper>) this.factory, this.factory.wrap(itemStack));
     }
 
+    @Nullable
+    public Key customId(@NotNull ItemStack itemStack) {
+        return this.factory.customIdFromMinecraft(ItemStackUtils.unwrap(itemStack));
+    }
+
     public boolean isBrokenItem(@Nullable ItemStack itemStack) {
-        if (ItemStackUtils.isEmpty(itemStack)) return false;
-        return isBrokenItem(wrap(itemStack));
+        if (ItemStackUtils.isEmpty(itemStack)) {
+            return false;
+        }
+        return this.isBrokenItem(this.wrap(itemStack));
     }
 
     public boolean isBrokenItem(Item item) {
-        Optional<ItemDefinition> optionalCustomItem = item.getDefinition();
-        if (optionalCustomItem.isEmpty()) return false;
-        if (!optionalCustomItem.get().settings().preventBreak()) return false;
+        return this.isBrokenItem(item, item.getDefinitionOrNull());
+    }
+
+    public boolean isBrokenItem(Item item, @Nullable ItemDefinition definition) {
+        if (definition == null || !definition.settings().preventBreak()) {
+            return false;
+        }
         int maxDamage = item.maxDamage();
-        if (maxDamage <= 0) return false;
+        if (maxDamage <= 0) {
+            return false;
+        }
         return item.damage().orElse(0) >= maxDamage - 1;
     }
 
@@ -667,10 +693,9 @@ public final class BukkitItemManager extends AbstractItemManager {
         if (recipes.isEmpty()) return;
         List<NamespacedKey> recipesToUnlock = new ArrayList<>(4);
         for (IngredientUnlockable recipe : recipes) {
-            NamespacedKey recipeBukkitId = KeyUtils.toNamespacedKey(recipe.id());
-            if (!player.hasDiscoveredRecipe(recipeBukkitId)) {
+            if (!serverPlayer.hasDiscoveredRecipe(recipe.id())) {
                 if (recipe.canUnlock(serverPlayer, serverPlayer.obtainedItems())) {
-                    recipesToUnlock.add(recipeBukkitId);
+                    recipesToUnlock.add(KeyUtils.toNamespacedKey(recipe.id()));
                 }
             }
         }

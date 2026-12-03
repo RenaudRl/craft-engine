@@ -1,5 +1,6 @@
 package net.momirealms.craftengine.bukkit.world;
 
+import net.momirealms.craftengine.bukkit.plugin.agent.ChunkLifecycleAgent;
 import net.momirealms.craftengine.bukkit.world.chunk.BukkitCEChunk;
 import net.momirealms.craftengine.bukkit.world.chunk.FoliaCEChunk;
 import net.momirealms.craftengine.bukkit.world.chunk.storage.PersistentDataContainerStorage;
@@ -66,22 +67,20 @@ public class BukkitStorageAdaptor implements StorageAdaptor {
                 return wrap(new LinearRegionFileStorage(path, VersionHelper.hasFoliaPatch ? FOLIA_FACTORY : BUKKIT_FACTORY));
             }
             case PDC -> {
-                if (Config.enableChunkCache()) {
-                    return new CachedStorage<>(new PersistentDataContainerStorage(world, VersionHelper.hasFoliaPatch ? FOLIA_FACTORY : BUKKIT_FACTORY));
-                } else {
-                    return new PersistentDataContainerStorage(world, VersionHelper.hasFoliaPatch ? FOLIA_FACTORY : BUKKIT_FACTORY);
-                }
+                return this.cache(new PersistentDataContainerStorage(world, VersionHelper.hasFoliaPatch ? FOLIA_FACTORY : BUKKIT_FACTORY));
             }
             default -> throw new UnsupportedOperationException("Unsupported chunk storage type: " + Config.chunkStorageType());
         }
     }
 
     private @NotNull WorldDataStorage wrap(@NotNull RegionStorage regionStorage) {
-        WorldDataStorage storage = Config.enableAsyncChunkWrite() ? new AsyncStorage(regionStorage) : regionStorage;
-        if (Config.enableChunkCache()) {
+        return this.cache(new AsyncStorage(regionStorage));
+    }
+
+    private WorldDataStorage cache(WorldDataStorage storage) {
+        if (!ChunkLifecycleAgent.installed()) {
             return new CachedStorage<>(storage);
-        } else {
-            return storage;
         }
+        return new LifecycleCachedStorage(storage);
     }
 }

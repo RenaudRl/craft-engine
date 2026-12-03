@@ -3,12 +3,13 @@ package net.momirealms.craftengine.core.item.processor;
 import net.momirealms.craftengine.core.item.Item;
 import net.momirealms.craftengine.core.item.ItemBuildContext;
 import net.momirealms.craftengine.core.item.component.DataComponentKeys;
+import net.momirealms.craftengine.core.item.network.ItemPacketSource;
 import net.momirealms.craftengine.core.plugin.config.ConfigValue;
 import net.momirealms.craftengine.core.plugin.text.minimessage.FormattedLine;
 import net.momirealms.craftengine.core.util.AdventureHelper;
 import net.momirealms.craftengine.core.util.Key;
 
-public final class ItemNameProcessor implements SimpleNetworkItemProcessor {
+public final class ItemNameProcessor implements NetworkItemProcessor {
     public static final ItemProcessorFactory<ItemNameProcessor> FACTORY = new Factory();
     private static final Object[] NBT_PATH = new Object[]{"display", "Name"};
     private final String argument;
@@ -21,6 +22,11 @@ public final class ItemNameProcessor implements SimpleNetworkItemProcessor {
 
     public String itemName() {
         return this.argument;
+    }
+
+    @Override
+    public boolean shouldSkip(ItemPacketSource source) {
+        return source.canSkipName;
     }
 
     @Override

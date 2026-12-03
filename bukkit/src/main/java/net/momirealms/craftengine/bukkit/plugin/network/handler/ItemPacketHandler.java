@@ -9,6 +9,7 @@ import net.momirealms.craftengine.bukkit.util.*;
 import net.momirealms.craftengine.core.entity.player.Player;
 import net.momirealms.craftengine.core.item.Item;
 import net.momirealms.craftengine.core.item.ItemDefinition;
+import net.momirealms.craftengine.core.item.network.ItemPacketSource;
 import net.momirealms.craftengine.core.item.setting.ItemSettings;
 import net.momirealms.craftengine.core.plugin.config.Config;
 import net.momirealms.craftengine.core.plugin.context.ContextHolder;
@@ -53,7 +54,7 @@ public final class ItemPacketHandler implements EntityPacketHandler {
 
                 // 性能模式下 nms 监听器已经转换过，这里已经是客户端侧物品
                 if (!Config.nettyPerformanceModeEntity()) {
-                    Optional<ItemStack> optional = BukkitItemManager.instance().s2c(itemStack, user);
+                    Optional<ItemStack> optional = BukkitItemManager.instance().s2c(itemStack, user, ItemPacketSource.ENTITY_DATA);
                     if (optional.isPresent()) {
                         changed = true;
                         itemStack = optional.get();
@@ -64,10 +65,10 @@ public final class ItemPacketHandler implements EntityPacketHandler {
                 // 处理 drop-display 物品设置
                 // 一定要处理经历过客户端侧组件修改的物品
                 Item wrappedItem = BukkitItemManager.instance().wrap(itemStack);
-                Optional<ItemDefinition> optionalCustomItem = wrappedItem.getDefinition();
+                ItemDefinition customItem = wrappedItem.getDefinitionOrNull();
                 String showName = null;
-                if (optionalCustomItem.isPresent()) {
-                    ItemSettings settings = optionalCustomItem.get().settings();
+                if (customItem != null) {
+                    ItemSettings settings = customItem.settings();
                     showName = settings.dropDisplay();
                     glowColor = settings.glowColor();
                 } else if (Config.enableDefaultDropDisplay()) {

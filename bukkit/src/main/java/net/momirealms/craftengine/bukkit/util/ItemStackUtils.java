@@ -1,15 +1,19 @@
 package net.momirealms.craftengine.bukkit.util;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Scheduler;
 import com.mojang.serialization.Dynamic;
-import net.momirealms.craftengine.bukkit.api.BukkitAdaptor;
 import net.momirealms.craftengine.bukkit.item.BukkitItem;
 import net.momirealms.craftengine.bukkit.item.BukkitItemManager;
 import net.momirealms.craftengine.core.item.Item;
 import net.momirealms.craftengine.core.item.ItemTags;
 import net.momirealms.craftengine.core.item.component.DataComponentKeys;
 import net.momirealms.craftengine.core.item.recipe.UniqueIdItem;
+import net.momirealms.craftengine.core.pack.ExternalItemModel;
 import net.momirealms.craftengine.core.plugin.CraftEngine;
 import net.momirealms.craftengine.core.plugin.config.Config;
+import net.momirealms.craftengine.core.util.Key;
 import net.momirealms.craftengine.core.util.MinecraftVersion;
 import net.momirealms.craftengine.core.util.VersionHelper;
 import net.momirealms.craftengine.proxy.bukkit.craftbukkit.inventory.CraftItemStackProxy;
@@ -32,10 +36,19 @@ import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
 public final class ItemStackUtils {
+    private static final Cache<VersionedItemTag, Object> ITEM_PARSER_CACHE = Caffeine.newBuilder()
+            .maximumSize(8192)
+            .expireAfterAccess(Duration.of(15, ChronoUnit.MINUTES))
+            .scheduler(Scheduler.systemScheduler())
+            .executor(CraftEngine.instance().scheduler().async())
+            .build();
+
     private ItemStackUtils() {}
 
     @Contract("null -> true")
@@ -52,10 +65,25 @@ public final class ItemStackUtils {
         return BukkitItemManager.instance().wrap(itemStack);
     }
 
+    public static @Nullable ExternalItemModel externalItemModel(ItemStack itemStack) {
+        if (!VersionHelper.isOrAbove1_21_2 || isEmpty(itemStack)) {
+            return null;
+        }
+        BukkitItem item = wrap(itemStack);
+        if (!item.hasNonDefaultComponent(DataComponentKeys.ITEM_MODEL)) {
+            return null;
+        }
+        String itemModel = item.itemModel().orElse(null);
+        if (itemModel == null) {
+            return null;
+        }
+        return new ExternalItemModel(item.vanillaId(), Key.of(itemModel));
+    }
+
     public static boolean hasCustomItem(ItemStack[] stack) {
         for (ItemStack itemStack : stack) {
             if (!ItemStackUtils.isEmpty(itemStack)) {
-                if (BukkitAdaptor.adapt(itemStack).customId().isPresent()) {
+                if (BukkitItemManager.instance().customId(itemStack) != null) {
                     return true;
                 }
             }
@@ -65,7 +93,7 @@ public final class ItemStackUtils {
 
     public static boolean isCustomItem(ItemStack stack) {
         if (!ItemStackUtils.isEmpty(stack)) {
-            return BukkitAdaptor.adapt(stack).customId().isPresent();
+            return BukkitItemManager.instance().customId(stack) != null;
         }
         return false;
     }
@@ -91,10 +119,6 @@ public final class ItemStackUtils {
         if (CraftItemStackProxy.CLASS.isInstance(itemStack)) {
             return itemStack;
         } else {
-            if (VersionHelper.isOrAbove26_3) {
-                // Same contract as asCraftCopy: an independent CraftItemStack wrapping a copied NMS stack.
-                return CraftItemStackProxy.INSTANCE.asCraftMirror(CraftItemStackProxy.INSTANCE.asNMSCopy(itemStack));
-            }
             return CraftItemStackProxy.INSTANCE.asCraftCopy(itemStack);
         }
     }
@@ -108,8 +132,7 @@ public final class ItemStackUtils {
     }
 
     public static ItemStack getBukkitStack(Object itemStack) {
-        // 26.3 Paper has no cached bukkit stack any more: the mirror is the only view left.
-        if (VersionHelper.hasPaperPatch && !VersionHelper.isOrAbove26_3) {
+        if (VersionHelper.hasPaperPatch) {
             return ItemStackProxy.INSTANCE.getBukkitStack(itemStack);
         } else {
             return asCraftMirror(itemStack);
@@ -149,6 +172,15 @@ public final class ItemStackUtils {
     @Nullable
     public static CompoundTag saveBukkitItemAsTag(ItemStack itemStack) {
         return (CompoundTag) saveMinecraftItemStackAsTag(ItemStackUtils.unwrap(ensureCraftItemStack(itemStack)));
+    }
+
+    @Nullable
+    public static Object parseCachedMinecraftItem(Tag tag, int dataVersion) {
+        Object item = ITEM_PARSER_CACHE.get(new VersionedItemTag(tag, dataVersion), k -> parseMinecraftItem(k.tag, k.dataVersion));
+        if (item == null) {
+            return null;
+        }
+        return ItemStackProxy.INSTANCE.copy(item);
     }
 
     @Nullable
@@ -256,5 +288,36 @@ public final class ItemStackUtils {
         Object unwrap = unwrap(itemStack);
         Object item = ItemStackProxy.INSTANCE.getItem(unwrap);
         return ItemProxy.INSTANCE.getDescriptionId(item);
+    }
+
+    public static class VersionedItemTag {
+        public final Tag tag;
+        public final int dataVersion;
+
+        public VersionedItemTag(Tag tag, int dataVersion) {
+            this.tag = tag;
+            this.dataVersion = dataVersion;
+        }
+
+        public Tag tag() {
+            return this.tag;
+        }
+
+        public int dataVersion() {
+            return this.dataVersion;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (obj instanceof VersionedItemTag versionedItemTag) {
+                return this.tag.equals(versionedItemTag.tag) && this.dataVersion == versionedItemTag.dataVersion;
+            }
+            return false;
+        }
+
+        @Override
+        public int hashCode() {
+            return this.tag.hashCode();
+        }
     }
 }

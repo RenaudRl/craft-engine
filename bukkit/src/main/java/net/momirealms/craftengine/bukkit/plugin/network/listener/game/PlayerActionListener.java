@@ -11,6 +11,7 @@ import net.momirealms.craftengine.core.plugin.network.NetWorkUser;
 import net.momirealms.craftengine.core.plugin.network.event.ByteBufPacketEvent;
 import net.momirealms.craftengine.core.plugin.network.listener.ByteBufferPacketListener;
 import net.momirealms.craftengine.core.util.FriendlyByteBuf;
+import net.momirealms.craftengine.core.util.VersionHelper;
 import net.momirealms.craftengine.core.world.BlockPos;
 import net.momirealms.craftengine.core.world.Vec3d;
 import net.momirealms.craftengine.proxy.bukkit.craftbukkit.CraftWorldProxy;
@@ -57,6 +58,10 @@ public final class PlayerActionListener implements ByteBufferPacketListener {
             int stateId = BlockStateUtils.blockStateToId(blockState);
             // not a custom block
             if (BlockStateUtils.isVanillaBlock(stateId)) {
+                if (player.hasBedrockExtension() && BukkitBlockManager.instance().isSharedVanillaState(stateId) && !player.canInstabuild()) {
+                    player.startBedrockVanillaMining(pos, blockState);
+                    return;
+                }
                 if (Config.enableSoundSystem()) {
                     Object soundType = BlockBehaviourProxy.BlockStateBaseProxy.INSTANCE.getSoundType(blockState);
                     Object soundEvent = SoundTypeProxy.INSTANCE.getHitSound(soundType);
@@ -87,11 +92,11 @@ public final class PlayerActionListener implements ByteBufferPacketListener {
                 }
             }
             player.startMiningBlock(pos, blockState, BukkitBlockManager.instance().getImmutableBlockStateUnsafe(stateId));
-        } else if (action == 1/*ABORT_DESTROY_BLOCK*/) {
+        } else if (action == (VersionHelper.isOrAbove26_3 ? 2 : 1)/*ABORT_DESTROY_BLOCK*/) {
             if (player.isMiningBlock()) {
                 player.abortMiningBlock();
             }
-        } else if (action == 2/*STOP_DESTROY_BLOCK*/) {
+        } else if (action == (VersionHelper.isOrAbove26_3 ? 3 : 2)/*STOP_DESTROY_BLOCK*/) {
             if (player.isMiningBlock()) {
                 player.finishMiningBlock();
             }

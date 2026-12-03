@@ -12,6 +12,7 @@ import net.momirealms.craftengine.core.item.component.value.FireworkExplosion;
 import net.momirealms.craftengine.core.item.component.value.JukeboxPlayable;
 import net.momirealms.craftengine.core.item.component.value.Trim;
 import net.momirealms.craftengine.core.item.customdata.CustomDataSerializers;
+import net.momirealms.craftengine.core.item.network.ItemPacketSource;
 import net.momirealms.craftengine.core.item.processor.ItemProcessor;
 import net.momirealms.craftengine.core.item.setting.value.EquipmentData;
 import net.momirealms.craftengine.core.plugin.CraftEngine;
@@ -23,6 +24,7 @@ import net.momirealms.craftengine.core.util.CustomDataSerializer;
 import net.momirealms.craftengine.core.util.Key;
 import net.momirealms.sparrow.nbt.CompoundTag;
 import net.momirealms.sparrow.nbt.Tag;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -81,6 +83,11 @@ public interface Item extends ChainParameterSource {
         return item.orElse(this);
     }
 
+    default Item toClientSide(Player player, ItemPacketSource source) {
+        Optional<Item> item = CraftEngine.instance().itemManager().s2c(this, player, source);
+        return item.orElse(this);
+    }
+
     default Item toServerSide() {
         Optional<Item> item = CraftEngine.instance().itemManager().c2s(this);
         return item.orElse(this);
@@ -97,6 +104,12 @@ public interface Item extends ChainParameterSource {
     boolean isEmpty();
 
     Optional<ItemDefinition> getDefinition();
+
+    @ApiStatus.Internal
+    @Nullable
+    default ItemDefinition getDefinitionOrNull() {
+        return getDefinition().orElse(null);
+    }
 
     Optional<ItemBehavior> getBehavior();
 

@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import net.momirealms.craftengine.core.item.Item;
 import net.momirealms.craftengine.core.item.ItemBuildContext;
 import net.momirealms.craftengine.core.item.component.DataComponentKeys;
+import net.momirealms.craftengine.core.item.network.ItemPacketSource;
 import net.momirealms.craftengine.core.plugin.config.ConfigSection;
 import net.momirealms.craftengine.core.plugin.config.ConfigValue;
 import net.momirealms.craftengine.core.plugin.context.text.TextProvider;
@@ -19,7 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-public final class WrittenBookContentProcessor implements SimpleNetworkItemProcessor {
+public final class WrittenBookContentProcessor implements NetworkItemProcessor {
     public static final ItemProcessorFactory<WrittenBookContentProcessor> FACTORY = new Factory();
     private final FilterableText title;
     private final TextProvider author;
@@ -33,6 +34,11 @@ public final class WrittenBookContentProcessor implements SimpleNetworkItemProce
         this.generation = generation;
         this.resolved = resolved;
         this.pages = pages;
+    }
+
+    @Override
+    public boolean shouldSkip(ItemPacketSource source) {
+        return source.canSkipLore;
     }
 
     @Override

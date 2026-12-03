@@ -4,6 +4,7 @@ import net.momirealms.craftengine.bukkit.item.BukkitItemManager;
 import net.momirealms.craftengine.bukkit.plugin.user.BukkitServerPlayer;
 import net.momirealms.craftengine.bukkit.util.PacketUtils;
 import net.momirealms.craftengine.core.item.Item;
+import net.momirealms.craftengine.core.item.network.ItemPacketSource;
 import net.momirealms.craftengine.core.plugin.config.Config;
 import net.momirealms.craftengine.core.plugin.network.NetWorkUser;
 import net.momirealms.craftengine.core.plugin.network.event.ByteBufPacketEvent;
@@ -29,9 +30,9 @@ public final class PlaceGhostRecipeListener implements ByteBufferPacketListener 
         BukkitServerPlayer player = (BukkitServerPlayer) user;
         BukkitItemManager itemManager = BukkitItemManager.instance();
         int containerId = buf.readContainerId();
-        RecipeDisplay display = RecipeDisplay.read(buf, $ -> PacketUtils.readItem(buf));
+        RecipeDisplay display = RecipeDisplay.read(buf, b -> VersionHelper.isOrAbove26_1 ? PacketUtils.readItemTemplate(b) : PacketUtils.readItem(b));
         display.applyClientboundData(item -> {
-            Optional<Item> remapped = itemManager.s2c(item, player);
+            Optional<Item> remapped = itemManager.s2c(item, player, ItemPacketSource.CONTAINER);
             if (remapped.isEmpty()) {
                 return item;
             }
@@ -44,7 +45,13 @@ public final class PlaceGhostRecipeListener implements ByteBufferPacketListener 
             buf.clear();
             buf.writeVarInt(event.packetID());
             buf.writeContainerId(containerId);
-            display.write(buf, ($, item) -> PacketUtils.writeItem(buf, item));
+            display.write(buf, (b, item) -> {
+                if (VersionHelper.isOrAbove26_1) {
+                    PacketUtils.writeItemTemplate(b, item);
+                } else {
+                    PacketUtils.writeItem(b, item);
+                }
+            });
         }
     }
 }

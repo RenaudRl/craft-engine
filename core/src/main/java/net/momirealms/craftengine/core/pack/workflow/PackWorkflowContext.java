@@ -19,11 +19,17 @@ public interface PackWorkflowContext {
 
     void export(String path) throws Exception;
 
+    void generateBedrockPack(String input, String output, boolean protection) throws Exception;
+
     void validatePack() throws Exception;
 
     void optimize() throws Exception;
 
-    void zip(String path, boolean protection) throws Exception;
+    default void zip(String path, boolean protection) throws Exception {
+        zip(path, protection, false);
+    }
+
+    void zip(String path, boolean protection, boolean storePng) throws Exception;
 
     void upload(String pack, String path) throws Exception;
 

@@ -3,6 +3,8 @@ package net.momirealms.craftengine.core.item;
 import net.momirealms.craftengine.core.entity.player.Player;
 import net.momirealms.craftengine.core.item.behavior.ItemBehavior;
 import net.momirealms.craftengine.core.item.equipment.Equipment;
+import net.momirealms.craftengine.core.item.network.ItemPacketSource;
+import net.momirealms.craftengine.core.item.processor.NetworkItemProcessor;
 import net.momirealms.craftengine.core.item.recipe.DatapackRecipeResult;
 import net.momirealms.craftengine.core.item.updater.ItemUpdateResult;
 import net.momirealms.craftengine.core.pack.model.definition.ModernItemModel;
@@ -52,11 +54,19 @@ public interface ItemManager extends Manageable, ModelGenerator {
 
     List<Key> orderedItemIds();
 
+    List<Key> bedrockCreativeItemIds();
+
     List<Key> allItemIds();
 
     Optional<Equipment> getEquipment(Key key);
 
     Optional<ItemDefinition> getItemDefinition(Key key);
+
+    @ApiStatus.Internal
+    @Nullable
+    default ItemDefinition getItemDefinitionOrNull(Key key) {
+        return getItemDefinition(key).orElse(null);
+    }
 
     Optional<ItemBehavior> getItemBehavior(Key key);
 
@@ -90,6 +100,16 @@ public interface ItemManager extends Manageable, ModelGenerator {
     Optional<Item> c2s(Item item);
 
     Optional<Item> s2c(Item item, @Nullable Player player);
+
+    Optional<Item> s2c(Item item, @Nullable Player player, ItemPacketSource source);
+
+    void registerGlobalNetworkItemProcessor(Key id, int priority, NetworkItemProcessor processor);
+
+    default void registerGlobalNetworkItemProcessor(Key id, NetworkItemProcessor processor) {
+        this.registerGlobalNetworkItemProcessor(id, 100, processor);
+    }
+
+    boolean unregisterGlobalNetworkItemProcessor(Key id);
 
     Item applyTrim(Item base, Item addition, Item template, Key pattern);
 

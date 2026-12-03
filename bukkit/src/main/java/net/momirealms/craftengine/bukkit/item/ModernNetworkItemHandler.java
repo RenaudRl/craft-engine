@@ -1,25 +1,14 @@
 package net.momirealms.craftengine.bukkit.item;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import net.momirealms.craftengine.bukkit.util.ComponentUtils;
 import net.momirealms.craftengine.core.entity.player.Player;
 import net.momirealms.craftengine.core.item.Item;
 import net.momirealms.craftengine.core.item.ItemDefinition;
 import net.momirealms.craftengine.core.item.component.DataComponentIds;
-import net.momirealms.craftengine.core.item.component.DataComponentKeys;
-import net.momirealms.craftengine.core.item.network.ItemModelMappings;
-import net.momirealms.craftengine.core.item.network.NetworkItemBuildContext;
+import net.momirealms.craftengine.core.item.network.ItemPacketSource;
 import net.momirealms.craftengine.core.item.network.NetworkItemHandler;
+import net.momirealms.craftengine.core.item.network.NetworkItemPipeline;
 import net.momirealms.craftengine.core.item.network.encrypt.ItemCrypto;
-import net.momirealms.craftengine.core.item.processor.ItemProcessor;
-import net.momirealms.craftengine.core.plugin.CraftEngine;
-import net.momirealms.craftengine.core.plugin.config.Config;
-import net.momirealms.craftengine.core.plugin.context.Context;
-import net.momirealms.craftengine.core.plugin.context.NetworkTextReplaceContext;
-import net.momirealms.craftengine.core.plugin.text.component.ComponentProvider;
-import net.momirealms.craftengine.core.util.AdventureHelper;
-import net.momirealms.craftengine.core.util.Key;
+import net.momirealms.craftengine.core.item.processor.NetworkItemProcessor;
 import net.momirealms.craftengine.core.util.VersionHelper;
 import net.momirealms.craftengine.proxy.minecraft.core.component.DataComponentMapProxy;
 import net.momirealms.craftengine.proxy.minecraft.core.component.PatchedDataComponentMapProxy;
@@ -27,15 +16,11 @@ import net.momirealms.craftengine.proxy.minecraft.world.item.ItemStackProxy;
 import net.momirealms.craftengine.proxy.minecraft.world.item.ItemStackTemplateProxy;
 import net.momirealms.craftengine.proxy.minecraft.world.item.component.BundleContentsProxy;
 import net.momirealms.craftengine.proxy.minecraft.world.item.component.ItemContainerContentsProxy;
-import net.momirealms.craftengine.proxy.minecraft.world.item.component.ItemLoreProxy;
 import net.momirealms.sparrow.nbt.CompoundTag;
-import net.momirealms.sparrow.nbt.ListTag;
-import net.momirealms.sparrow.nbt.StringTag;
 import net.momirealms.sparrow.nbt.Tag;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
-import java.util.function.Supplier;
 
 @SuppressWarnings("DuplicatedCode")
 public final class ModernNetworkItemHandler implements NetworkItemHandler {
@@ -52,10 +37,11 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
         // 处理收纳袋
         if (wrapped.hasComponent(DataComponentTypes.BUNDLE_CONTENTS)) {
             Object bundleContents = wrapped.getExactComponent(DataComponentTypes.BUNDLE_CONTENTS);
-            List<Object> newItems = new ArrayList<>();
+            List<Object> bundleItems = BundleContentsProxy.INSTANCE.getItems(bundleContents);
+            List<Object> newItems = new ArrayList<>(bundleItems.size());
             boolean changed = false;
             if (VersionHelper.isOrAbove26_1) {
-                for (Object itemTemplate : BundleContentsProxy.INSTANCE.getItems(bundleContents)) {
+                for (Object itemTemplate : bundleItems) {
                     Object previousItem = ItemStackTemplateProxy.INSTANCE.create(itemTemplate);
                     Optional<Item> converted = this.itemManager.c2s(this.itemManager.wrap(previousItem));
                     if (converted.isPresent()) {
@@ -66,7 +52,7 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
                     }
                 }
             } else {
-                for (Object previousItem : BundleContentsProxy.INSTANCE.getItems(bundleContents)) {
+                for (Object previousItem : bundleItems) {
                     Optional<Item> itemStack = this.itemManager.c2s(this.itemManager.wrap(previousItem));
                     if (itemStack.isPresent()) {
                         newItems.add(itemStack.get().minecraftItem());
@@ -85,10 +71,11 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
         // 处理潜影盒等
         if (wrapped.hasComponent(DataComponentTypes.CONTAINER)) {
             Object containerContents = wrapped.getExactComponent(DataComponentTypes.CONTAINER);
-            List<Object> newItems = new ArrayList<>();
+            List<Object> containerItems = ItemContainerContentsProxy.INSTANCE.getItems(containerContents);
+            List<Object> newItems = new ArrayList<>(containerItems.size());
             boolean changed = false;
             if (VersionHelper.isOrAbove26_1) {
-                for (Object previousItem : ItemContainerContentsProxy.INSTANCE.getItems(containerContents)) {
+                for (Object previousItem : containerItems) {
                     @SuppressWarnings("unchecked")
                     Optional<Object> previousTemplate = (Optional<Object>) previousItem;
                     if (previousTemplate.isPresent()) {
@@ -106,7 +93,7 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
                     }
                 }
             } else {
-                for (Object previousItem : ItemContainerContentsProxy.INSTANCE.getItems(containerContents)) {
+                for (Object previousItem : containerItems) {
                     Optional<Item> converted = this.itemManager.c2s(this.itemManager.wrap(previousItem));
                     if (converted.isPresent()) {
                         newItems.add(converted.get().minecraftItem());
@@ -140,10 +127,10 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
             }
         }
 
-        Optional<ItemDefinition> itemDefinition = wrapped.getDefinition();
+        ItemDefinition itemDefinition = wrapped.getDefinitionOrNull();
         // 一定要先尝试恢复client-bound-material，再应用组件变化
-        if (itemDefinition.isPresent()) {
-            BukkitItemDefinition customItem = (BukkitItemDefinition) itemDefinition.get();
+        if (itemDefinition != null) {
+            BukkitItemDefinition customItem = (BukkitItemDefinition) itemDefinition;
             if (customItem.item() != ItemStackProxy.INSTANCE.getItem(wrapped.minecraftItem())) {
                 wrapped = wrapped.unsafeTransmuteCopy(customItem.item(), wrapped.count());
                 forceReturn = true;
@@ -173,18 +160,19 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
     }
 
     @Override
-    public Optional<Item> s2c(Item wrapped, @Nullable Player player) {
+    public Optional<Item> s2c(Item wrapped, @Nullable Player player, ItemPacketSource source) {
         boolean forceReturn = false;
 
         // 处理收纳袋
         if (wrapped.hasComponent(DataComponentTypes.BUNDLE_CONTENTS)) {
             Object bundleContents = wrapped.getExactComponent(DataComponentTypes.BUNDLE_CONTENTS);
-            List<Object> newItems = new ArrayList<>();
+            List<Object> bundleItems = BundleContentsProxy.INSTANCE.getItems(bundleContents);
+            List<Object> newItems = new ArrayList<>(bundleItems.size());
             boolean changed = false;
             if (VersionHelper.isOrAbove26_1) {
-                for (Object itemTemplate : BundleContentsProxy.INSTANCE.getItems(bundleContents)) {
+                for (Object itemTemplate : bundleItems) {
                     Object previousItem = ItemStackTemplateProxy.INSTANCE.create(itemTemplate);
-                    Optional<Item> converted = this.itemManager.s2c(this.itemManager.wrap(previousItem), player);
+                    Optional<Item> converted = this.itemManager.s2c(this.itemManager.wrap(previousItem), player, source);
                     if (converted.isPresent()) {
                         newItems.add(ItemStackTemplateProxy.INSTANCE.fromNonEmptyStack(converted.get().minecraftItem()));
                         changed = true;
@@ -193,8 +181,8 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
                     }
                 }
             } else {
-                for (Object previousItem : BundleContentsProxy.INSTANCE.getItems(bundleContents)) {
-                    Optional<Item> converted = this.itemManager.s2c(this.itemManager.wrap(previousItem).copy(), player);
+                for (Object previousItem : bundleItems) {
+                    Optional<Item> converted = this.itemManager.s2c(this.itemManager.wrap(previousItem).copy(), player, source);
                     if (converted.isPresent()) {
                         newItems.add(converted.get().minecraftItem());
                         changed = true;
@@ -212,16 +200,17 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
         // 处理潜影盒等
         if (wrapped.hasComponent(DataComponentTypes.CONTAINER)) {
             Object containerContents = wrapped.getExactComponent(DataComponentTypes.CONTAINER);
+            List<Object> containerItems = ItemContainerContentsProxy.INSTANCE.getItems(containerContents);
             boolean changed = false;
-            List<Object> newItems = new ArrayList<>();
+            List<Object> newItems = new ArrayList<>(containerItems.size());
             if (VersionHelper.isOrAbove26_1) {
-                for (Object optionalTemplate : ItemContainerContentsProxy.INSTANCE.getItems(containerContents)) {
+                for (Object optionalTemplate : containerItems) {
                     @SuppressWarnings("unchecked")
                     Optional<Object> previousTemplate = (Optional<Object>) optionalTemplate;
                     if (previousTemplate.isPresent()) {
                         Object itemTemplate = previousTemplate.get();
                         Object previousItem = ItemStackTemplateProxy.INSTANCE.create(itemTemplate);
-                        Optional<Item> converted = this.itemManager.s2c(this.itemManager.wrap(previousItem), player);
+                        Optional<Item> converted = this.itemManager.s2c(this.itemManager.wrap(previousItem), player, source);
                         if (converted.isPresent()) {
                             newItems.add(converted.get().minecraftItem());
                             changed = true;
@@ -233,8 +222,8 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
                     }
                 }
             } else {
-                for (Object previousItem : ItemContainerContentsProxy.INSTANCE.getItems(containerContents)) {
-                    Optional<Item> itemStack = this.itemManager.s2c(this.itemManager.wrap(previousItem).copy(), player);
+                for (Object previousItem : containerItems) {
+                    Optional<Item> itemStack = this.itemManager.s2c(this.itemManager.wrap(previousItem).copy(), player, source);
                     if (itemStack.isPresent()) {
                         newItems.add(itemStack.get().minecraftItem());
                         changed = true;
@@ -249,92 +238,37 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
             }
         }
 
-        // 不是自定义物品或修改过的原版物品
-        Optional<ItemDefinition> optionalCustomItem = wrapped.getDefinition();
-        if (optionalCustomItem.isEmpty()) {
-            if (!Config.interceptItem()) {
-                return forceReturn ? Optional.of(wrapped) : Optional.empty();
-            }
-            return new OtherItem(wrapped, forceReturn).process(NetworkTextReplaceContext.of(player));
-        }
-
-        BukkitItemDefinition customItem = (BukkitItemDefinition) optionalCustomItem.get();
-        // 提前复制，这和物品类型相关
+        ItemDefinition customItemDefinition = wrapped.getDefinitionOrNull();
         Item original = wrapped;
-        // 应用 client-bound-material前提是服务端侧物品类型和客户端侧的不同
-        if (customItem.hasClientboundMaterial() && ItemStackProxy.INSTANCE.getItem(wrapped.minecraftItem()) != customItem.clientItem()) {
-            wrapped = wrapped.unsafeTransmuteCopy(customItem.clientItem(), wrapped.count());
-            forceReturn = true;
-        }
-        // 没有 client-bound-data
-        if (!customItem.hasClientBoundProcessor()) {
-            if (!Config.interceptItem()) {
-                return forceReturn ? Optional.of(wrapped) : Optional.empty();
+        NetworkItemProcessor[] itemProcessors = NetworkItemPipeline.EMPTY_PROCESSORS;
+        if (customItemDefinition != null) {
+            BukkitItemDefinition customItem = (BukkitItemDefinition) customItemDefinition;
+            if (customItem.hasClientboundMaterial() && ItemStackProxy.INSTANCE.getItem(wrapped.minecraftItem()) != customItem.clientItem()) {
+                wrapped = wrapped.unsafeTransmuteCopy(customItem.clientItem(), wrapped.count());
+                forceReturn = true;
             }
-            return new OtherItem(wrapped, forceReturn).process(NetworkTextReplaceContext.of(player));
+            itemProcessors = customItem.clientBoundProcessors();
         }
-        // 创建context
-        NetworkItemBuildContext context = NetworkItemBuildContext.of(player, original);
-        // 准备阶段
-        CompoundTag tag = new CompoundTag();
-        for (ItemProcessor modifier : customItem.clientBoundProcessors()) {
-            modifier.prepareNetworkItem(context, tag);
-        }
-        // 如果拦截物品的描述名称等
-        if (Config.interceptItem()) {
-            if (wrapped.hasComponent(DataComponentTypes.ITEM_NAME)) {
-                if (VersionHelper.isOrAbove1_21_5) processModernItemName(wrapped, () -> tag, context);
-                else processLegacyItemName(wrapped, () -> tag, context);
+        NetworkItemPipeline.Result result = NetworkItemPipeline.process(original, wrapped, player, source, itemProcessors, this.itemManager.globalNetworkItemProcessors());
+        wrapped = result.item();
+        forceReturn |= result.changed();
+        CompoundTag tag = result.networkData();
+        if (tag != null && !tag.isEmpty()) {
+            CompoundTag customData = (CompoundTag) wrapped.getComponentAsSparrowTag(DataComponentTypes.CUSTOM_DATA);
+            if (customData == null) {
+                customData = new CompoundTag();
             }
-            if (wrapped.hasComponent(DataComponentTypes.CUSTOM_NAME)) {
-                if (VersionHelper.isOrAbove1_21_5) processModernCustomName(wrapped, () -> tag, context);
-                else processLegacyCustomName(wrapped, () -> tag, context);
-            }
-            if (wrapped.hasComponent(DataComponentTypes.LORE)) {
-                if (VersionHelper.isOrAbove1_21_5) processModernLore(wrapped, () -> tag, context);
-                else processLegacyLore(wrapped, () -> tag, context);
-            }
-        }
-        // 应用阶段
-        for (ItemProcessor modifier : customItem.clientBoundProcessors()) {
-            modifier.apply(context);
-        }
-        wrapped = context.item();
-        if (VersionHelper.isOrAbove1_21_2 && Config.obfuscateItemModel()) {
-            processItemModel(wrapped, () -> tag);
-        }
-        // 如果tag不空，则需要返回
-        if (!tag.isEmpty()) {
-            CompoundTag customData = Optional.ofNullable(wrapped.getComponentAsSparrowTag(DataComponentTypes.CUSTOM_DATA))
-                    .map(CompoundTag.class::cast)
-                    .orElseGet(CompoundTag::new);
             customData.put(NETWORK_ITEM_TAG, ItemCrypto.encrypt(tag));
             wrapped.setSparrowTagComponent(DataComponentTypes.CUSTOM_DATA, customData);
             forceReturn = true;
         }
-        Object clientItem = ItemStackProxy.INSTANCE.getItem(wrapped.minecraftItem());
-        if (rebase(wrapped.minecraftItem(), this.itemManager.originalVanillaItemComponents(clientItem))) {
-            forceReturn = true;
+        if (customItemDefinition != null && customItemDefinition.hasClientBoundProcessor()) {
+            Object clientItem = ItemStackProxy.INSTANCE.getItem(wrapped.minecraftItem());
+            if (rebase(wrapped.minecraftItem(), this.itemManager.originalVanillaItemComponents(clientItem))) {
+                forceReturn = true;
+            }
         }
         return forceReturn ? Optional.of(wrapped) : Optional.empty();
-    }
-
-    static boolean processItemModel(Item item, Supplier<CompoundTag> tagSupplier) {
-        Optional<String> itemModel = item.itemModel();
-        if (itemModel.isEmpty()) return false;
-        Key original = Key.of(itemModel.get());
-        Key mapped = ItemModelMappings.getMappings().get(original);
-        if (mapped == null || mapped.equals(original)) return false;
-
-        CompoundTag tag = tagSupplier.get();
-        // A processor may already have saved the server-side value before changing this component.
-        if (!tag.containsKey(DataComponentIds.ITEM_MODEL)) {
-            tag.put(DataComponentIds.ITEM_MODEL, item.hasNonDefaultComponent(DataComponentKeys.ITEM_MODEL)
-                    ? NetworkItemHandler.pack(Operation.ADD, new StringTag(itemModel.get()))
-                    : NetworkItemHandler.pack(Operation.RESET));
-        }
-        item.itemModel(mapped.asString());
-        return true;
     }
 
     static boolean rebase(Object itemStack, @Nullable Object originalPrototype) {
@@ -361,190 +295,4 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
         return !effectiveTypes.contains(originalType);
     }
 
-    public static boolean processLegacyLore(Item item, Supplier<CompoundTag> tag, Context context) {
-        Optional<JsonArray> optionalLore = item.loreJson();
-        if (optionalLore.isPresent()) {
-            boolean changed = false;
-            JsonArray lore = optionalLore.get();
-            JsonArray newLore = new JsonArray();
-            for (JsonElement element : lore) {
-                Map<String, ComponentProvider> tokens = CraftEngine.instance().networkManager().matchNetworkTags(element);
-                if (tokens.isEmpty()) {
-                    newLore.add(element);
-                } else {
-                    newLore.add(AdventureHelper.componentToJsonElement(AdventureHelper.replaceText(AdventureHelper.jsonElementToComponent(element), tokens, context)));
-                    changed = true;
-                }
-            }
-            if (changed) {
-                item.loreJson(newLore);
-                ListTag listTag = new ListTag();
-                for (JsonElement element : lore) {
-                    listTag.add(new StringTag(element.toString()));
-                }
-                tag.get().put(DataComponentIds.LORE, NetworkItemHandler.pack(Operation.ADD, listTag));
-                return true;
-            }
-        }
-        return false;
-    }
-    
-    public static boolean processLegacyCustomName(Item item, Supplier<CompoundTag> tag, Context context) {
-        Optional<JsonElement> optionalCustomName = item.customNameJson();
-        if (optionalCustomName.isPresent()) {
-            JsonElement json = optionalCustomName.get();
-            Map<String, ComponentProvider> tokens = CraftEngine.instance().networkManager().matchNetworkTags(json);
-            if (!tokens.isEmpty()) {
-                item.customNameJson(AdventureHelper.componentToJsonElement(AdventureHelper.replaceText(AdventureHelper.jsonElementToComponent(json), tokens, context)));
-                tag.get().put(DataComponentIds.CUSTOM_NAME, NetworkItemHandler.pack(Operation.ADD, new StringTag(json.toString())));
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public static boolean processLegacyItemName(Item item, Supplier<CompoundTag> tag, Context context) {
-        Optional<JsonElement> optionalItemName = item.itemNameJson();
-        if (optionalItemName.isPresent()) {
-            JsonElement json = optionalItemName.get();
-            Map<String, ComponentProvider> tokens = CraftEngine.instance().networkManager().matchNetworkTags(json);
-            if (!tokens.isEmpty()) {
-                item.itemNameJson(AdventureHelper.componentToJsonElement(AdventureHelper.replaceText(AdventureHelper.jsonElementToComponent(json), tokens, context)));
-                tag.get().put(DataComponentIds.ITEM_NAME, NetworkItemHandler.pack(Operation.ADD, new StringTag(json.toString())));
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public static boolean processModernItemName(Item item, Supplier<CompoundTag> tag, Context context) {
-        Object itemName = item.getExactComponent(DataComponentTypes.ITEM_NAME);
-        if (itemName == null) return false;
-        if (!ComponentUtils.hasNetworkTag(itemName)) {
-            return false;
-        }
-        Tag nameTag = item.getComponentAsSparrowTag(DataComponentTypes.ITEM_NAME);
-        if (nameTag == null) return false;
-        Map<String, ComponentProvider> tokens = CraftEngine.instance().networkManager().matchNetworkTags(nameTag);
-        if (!tokens.isEmpty()) {
-            item.setSparrowTagComponent(DataComponentKeys.ITEM_NAME, AdventureHelper.componentToNbt(AdventureHelper.replaceText(AdventureHelper.nbtToComponent(nameTag), tokens, context)));
-            tag.get().put(DataComponentIds.ITEM_NAME, NetworkItemHandler.pack(Operation.ADD, nameTag));
-            return true;
-        }
-        return false;
-    }
-
-    public static boolean processModernCustomName(Item item, Supplier<CompoundTag> tag, Context context) {
-        Object customName = item.getExactComponent(DataComponentTypes.CUSTOM_NAME);
-        if (customName == null) return false;
-        if (!ComponentUtils.hasNetworkTag(customName)) {
-            return false;
-        }
-        Tag nameTag = item.getComponentAsSparrowTag(DataComponentTypes.CUSTOM_NAME);
-        if (nameTag == null) return false;
-        Map<String, ComponentProvider> tokens = CraftEngine.instance().networkManager().matchNetworkTags(nameTag);
-        if (!tokens.isEmpty()) {
-            item.setSparrowTagComponent(DataComponentKeys.CUSTOM_NAME, AdventureHelper.componentToNbt(AdventureHelper.replaceText(AdventureHelper.nbtToComponent(nameTag), tokens, context)));
-            tag.get().put(DataComponentIds.CUSTOM_NAME, NetworkItemHandler.pack(Operation.ADD, nameTag));
-            return true;
-        }
-        return false;
-    }
-
-    public static boolean processModernLore(Item item, Supplier<CompoundTag> tagSupplier, Context context) {
-        Object itemLore = item.getExactComponent(DataComponentTypes.LORE);
-        if (itemLore == null) return false;
-        List<Object> lines = ItemLoreProxy.INSTANCE.getStyleLines(itemLore);
-        if (lines == null) {
-            lines = ItemLoreProxy.INSTANCE.getLines(itemLore);
-        }
-        if (lines == null || lines.isEmpty()) return false;
-
-        boolean has = false;
-        for (Object line : lines) {
-            if (ComponentUtils.hasNetworkTag(line)) {
-                has = true;
-                break;
-            }
-        }
-        if (!has) return false;
-
-        Tag loreTag = item.getComponentAsSparrowTag(DataComponentTypes.LORE);
-        boolean changed = false;
-        if (!(loreTag instanceof ListTag listTag)) {
-            return false;
-        }
-
-        ListTag newLore = new ListTag();
-        for (Tag tag : listTag) {
-            Map<String, ComponentProvider> tokens = CraftEngine.instance().networkManager().matchNetworkTags(tag);
-            if (tokens.isEmpty()) {
-                newLore.add(tag);
-            } else {
-                newLore.add(AdventureHelper.componentToNbt(AdventureHelper.replaceText(AdventureHelper.nbtToComponent(tag), tokens, context)));
-                changed = true;
-            }
-        }
-        if (changed) {
-            item.setSparrowTagComponent(DataComponentKeys.LORE, newLore);
-            tagSupplier.get().put(DataComponentIds.LORE, NetworkItemHandler.pack(Operation.ADD, listTag));
-            return true;
-        }
-        return false;
-    }
-
-    static class OtherItem {
-        private final Item item;
-        private final boolean forceReturn;
-        private boolean globalChanged = false;
-        private CompoundTag tag;
-
-        public OtherItem(Item item, boolean forceReturn) {
-            this.item = item;
-            this.forceReturn = forceReturn;
-        }
-
-        public Optional<Item> process(Context context) {
-            if (Config.interceptItem()) {
-                if (VersionHelper.isOrAbove1_21_5) {
-                    if (processModernLore(this.item, this::getOrCreateTag, context))
-                        this.globalChanged = true;
-                    if (processModernCustomName(this.item, this::getOrCreateTag, context))
-                        this.globalChanged = true;
-                    if (processModernItemName(this.item, this::getOrCreateTag, context))
-                        this.globalChanged = true;
-                } else {
-                    if (processLegacyLore(this.item, this::getOrCreateTag, context))
-                        this.globalChanged = true;
-                    if (processLegacyCustomName(this.item, this::getOrCreateTag, context))
-                        this.globalChanged = true;
-                    if (processLegacyItemName(this.item, this::getOrCreateTag, context))
-                        this.globalChanged = true;
-                }
-                if (VersionHelper.isOrAbove1_21_2 && Config.obfuscateItemModel() && processItemModel(this.item, this::getOrCreateTag)) {
-                    this.globalChanged = true;
-                }
-            }
-
-            if (this.globalChanged) {
-                CompoundTag customData = Optional.ofNullable(this.item.getComponentAsSparrowTag(DataComponentTypes.CUSTOM_DATA))
-                        .map(CompoundTag.class::cast)
-                        .orElseGet(CompoundTag::new);
-                customData.put(NETWORK_ITEM_TAG, ItemCrypto.encrypt(getOrCreateTag()));
-                this.item.setSparrowTagComponent(DataComponentKeys.CUSTOM_DATA, customData);
-                return Optional.of(this.item);
-            } else if (this.forceReturn) {
-                return Optional.of(this.item);
-            } else {
-                return Optional.empty();
-            }
-        }
-
-        private CompoundTag getOrCreateTag() {
-            if (this.tag == null) {
-                this.tag = new CompoundTag();
-            }
-            return this.tag;
-        }
-    }
 }

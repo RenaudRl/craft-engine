@@ -61,8 +61,6 @@ public final class BukkitBlockManager extends AbstractBlockManager {
     public static final Set<Object> CLIENT_SIDE_NOTE_BLOCKS = new HashSet<>(2048, 0.6f);
     private static final Object ALWAYS_FALSE = StatePredicateGenerator.alwaysFalse();
     private static final Object ALWAYS_TRUE = StatePredicateGenerator.alwaysTrue();
-    private static final Object ALWAYS_FALSE_WITH_ARGUMENT = StatePredicateGenerator.alwaysFalseWithArgument();
-    private static final Object ALWAYS_TRUE_WITH_ARGUMENT = StatePredicateGenerator.alwaysTrueWithArgument();
     private static BukkitBlockManager instance;
     private final BukkitCraftEngine plugin;
     // 事件监听器
@@ -85,6 +83,7 @@ public final class BukkitBlockManager extends AbstractBlockManager {
     private Set<Object> missingHitSounds = Set.of();
     private Set<Object> missingStepSounds = Set.of();
     private Set<Key> missingInteractSoundBlocks = Set.of();
+    private volatile boolean[] sharedVanillaStates = new boolean[0];
 
     public BukkitBlockManager(BukkitCraftEngine plugin) {
         super(plugin, RegistryUtils.currentBlockRegistrySize(), Config.serverSideBlocks());
@@ -147,12 +146,31 @@ public final class BukkitBlockManager extends AbstractBlockManager {
 
     @Override
     public void delayedLoad() {
+        boolean[] sharedStates = new boolean[this.vanillaBlockStateCount];
+        for (int id = this.vanillaBlockStateCount; id < this.blockStateMappings.length; id++) {
+            int appearance = this.blockStateMappings[id];
+            if (appearance >= 0 && appearance < sharedStates.length && this.blockStateMappings[appearance] == -1) {
+                sharedStates[appearance] = true;
+            }
+        }
+        this.sharedVanillaStates = sharedStates;
         this.registerBlockStatePacketListener();
         super.delayedLoad();
     }
 
+    public boolean isSharedVanillaState(int stateId) {
+        boolean[] states = this.sharedVanillaStates;
+        return stateId >= 0 && stateId < states.length && states[stateId];
+    }
+
     @Override
     public void registerBlockStatePacketListener() {
+        for (int i = 0; i < this.customBlocks.length; i++) {
+            int appearance = this.blockStateMappings[this.vanillaBlockStateCount + i];
+            Key owner = appearance < 0 ? null : BlockRegistryMirror.byId(appearance).ownerId();
+            BlockGenerator.field$CraftEngineBlock$isNoteBlock().set(this.customBlocks[i], BlockKeys.NOTE_BLOCK.equals(owner));
+            BlockGenerator.field$CraftEngineBlock$isTripwire().set(this.customBlocks[i], BlockKeys.TRIPWIRE.equals(owner));
+        }
         this.plugin.networkManager().registerBlockStatePacketListeners(this.blockStateMappings, this::isViewBlockingBlock); // 重置方块映射表
     }
 
@@ -164,6 +182,11 @@ public final class BukkitBlockManager extends AbstractBlockManager {
     @Override
     public BlockBehavior getEmptyBlockBehavior() {
         return EmptyBlockBehavior.INSTANCE;
+    }
+
+    @Override
+    public BlockSounds blockSoundsByName(String name) {
+        return SoundUtils.blockSoundsByName(name);
     }
 
     @SuppressWarnings("unchecked")
@@ -292,7 +315,7 @@ public final class BukkitBlockManager extends AbstractBlockManager {
                 this.plugin.logger().warn("Invalid note block instrument '" + settings.instrument() + "'", e);
                 BlockBehaviourProxy.BlockStateBaseProxy.INSTANCE.setInstrument(nmsState, NoteBlockInstrumentProxy.HARP);
             }
-            BlockBehaviourProxy.BlockStateBaseProxy.INSTANCE.setPushReaction(nmsState, PushReactionProxy.VALUES[settings.pushReaction().ordinal()]);
+            BlockBehaviourProxy.BlockStateBaseProxy.INSTANCE.setPushReaction(nmsState, PushReactionProxy.VALUES[settings.pushReaction().minecraftIndex(VersionHelper.isOrAbove26_3)]);
             boolean canOcclude = settings.canOcclude() == Tristate.UNDEFINED ? BlockStateUtils.isOcclude(nmsVisualState) : settings.canOcclude().asBoolean();
             BlockBehaviourProxy.BlockStateBaseProxy.INSTANCE.setCanOcclude(nmsState, canOcclude);
             boolean useShapeForLightOcclusion = settings.useShapeForLightOcclusion() == Tristate.UNDEFINED
@@ -302,13 +325,11 @@ public final class BukkitBlockManager extends AbstractBlockManager {
 
             boolean suffocating = settings.isSuffocating() == Tristate.UNDEFINED ? (canBlockView(state.visualBlockState())) : (settings.isSuffocating().asBoolean());
             BlockBehaviourProxy.BlockStateBaseProxy.INSTANCE.setIsSuffocating(nmsState, suffocating ? ALWAYS_TRUE : ALWAYS_FALSE);
-            boolean viewBlocking = settings.isViewBlocking() == Tristate.UNDEFINED ? suffocating : settings.isViewBlocking().asBoolean();
-            // 26.3: isViewBlocking became a StateArgumentPredicate<AABB>.
             BlockBehaviourProxy.BlockStateBaseProxy.INSTANCE.setIsViewBlocking(
                     nmsState,
-                    VersionHelper.isOrAbove26_3
-                            ? (viewBlocking ? ALWAYS_TRUE_WITH_ARGUMENT : ALWAYS_FALSE_WITH_ARGUMENT)
-                            : (viewBlocking ? ALWAYS_TRUE : ALWAYS_FALSE)
+                    settings.isViewBlocking() == Tristate.UNDEFINED ?
+                    (suffocating ? ALWAYS_TRUE : ALWAYS_FALSE) :
+                    (settings.isViewBlocking().asBoolean() ? ALWAYS_TRUE : ALWAYS_FALSE)
             );
 
             DelegatingBlock nmsBlock = (DelegatingBlock) BlockStateUtils.getBlockOwner(nmsState);
@@ -375,8 +396,6 @@ public final class BukkitBlockManager extends AbstractBlockManager {
             }
 
             Key vanillaBlockId = state.visualBlockState().ownerId();
-            BlockGenerator.field$CraftEngineBlock$isNoteBlock().set(nmsBlock, vanillaBlockId.equals(BlockKeys.NOTE_BLOCK));
-            BlockGenerator.field$CraftEngineBlock$isTripwire().set(nmsBlock, vanillaBlockId.equals(BlockKeys.TRIPWIRE));
             if (vanillaBlockId.equals(BlockKeys.BARRIER)) {
                 state.setRestoreBlockState(createBlockState("minecraft:glass"));
             } else {
