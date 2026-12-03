@@ -452,3 +452,9 @@ yaml.duplicated_key: "Found duplicated key '<arg:1>' at line <arg:2> in file <ar
 yaml.inconsistent_value_type: "Found duplicated key '<arg:1>' at line <arg:2> with different value types in file <arg:0>"
 
 resource_pack.bedrock.block.display_skipped: "Skipped the Bedrock block display model for <arg:0>; using held-item rendering: <arg:1>"
+
+# BTC: action bar feedback when a furniture placement is refused (<arg:0>×<arg:1> footprint, <arg:2> high)
+furniture.place.blocked_by_block: "<red>This furniture needs a clear space of <arg:0>×<arg:1> blocks (<arg:2> high).</red>"
+furniture.place.blocked_by_entity: "<red>Someone or something is in the way of this furniture.</red>"
+furniture.place.unsupported_face: "<red>This furniture cannot be placed on this side of a block.</red>"
+furniture.place.invalid_support: "<red>This furniture cannot be placed on this block.</red>"

@@ -1,0 +1,5 @@
+# BTC: French texts of the BTC-specific keys only; every other key falls back to en.yml.
+furniture.place.blocked_by_block: "<red>Il faut un espace dégagé de <arg:0>×<arg:1> blocs (<arg:2> de haut) pour poser ce meuble.</red>"
+furniture.place.blocked_by_entity: "<red>Un joueur ou une créature gêne la pose de ce meuble.</red>"
+furniture.place.unsupported_face: "<red>Ce meuble ne se pose pas sur cette face d'un bloc.</red>"
+furniture.place.invalid_support: "<red>Ce meuble ne peut pas être posé sur ce bloc.</red>"

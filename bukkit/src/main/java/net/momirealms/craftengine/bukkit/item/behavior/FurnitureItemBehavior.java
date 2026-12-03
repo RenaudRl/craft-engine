@@ -118,6 +118,7 @@ public class FurnitureItemBehavior extends ItemBehavior implements FurnitureItem
         FurnitureDefinition furnitureDefinition = optionalCustomFurniture.get();
         FurnitureVariant variant = furnitureDefinition.getVariant(anchorType.variantName());
         if (variant == null) {
+            FurniturePlaceFeedback.send(context.getPlayer(), FurniturePlaceFeedback.UNSUPPORTED_FACE);
             return InteractionResult.FAIL;
         }
 
@@ -136,6 +137,7 @@ public class FurnitureItemBehavior extends ItemBehavior implements FurnitureItem
             Object againstPos = LocationUtils.toBlockPos(context.getClickedPos());
             Object againstState = BlockGetterProxy.INSTANCE.getBlockState(context.getLevel().minecraftWorld(), againstPos);
             if (!mayPlaceAgainst(againstState)) {
+                FurniturePlaceFeedback.send(player, FurniturePlaceFeedback.INVALID_SUPPORT);
                 return InteractionResult.FAIL;
             }
         }
@@ -191,6 +193,7 @@ public class FurnitureItemBehavior extends ItemBehavior implements FurnitureItem
                         }
                     }
                 }
+                FurniturePlaceFeedback.collision(player, context.getLevel().minecraftWorld(), aabbs);
                 return InteractionResult.FAIL;
             }
         }
