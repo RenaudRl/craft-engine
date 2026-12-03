@@ -252,6 +252,7 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
         // 不是自定义物品或修改过的原版物品
         Optional<ItemDefinition> optionalCustomItem = wrapped.getDefinition();
         if (optionalCustomItem.isEmpty()) {
+            forceReturn |= this.rebaseOverriddenVanilla(wrapped);
             if (!Config.interceptItem()) {
                 return forceReturn ? Optional.of(wrapped) : Optional.empty();
             }
@@ -268,6 +269,7 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
         }
         // 没有 client-bound-data
         if (!customItem.hasClientBoundProcessor()) {
+            forceReturn |= this.rebaseOverriddenVanilla(wrapped);
             if (!Config.interceptItem()) {
                 return forceReturn ? Optional.of(wrapped) : Optional.empty();
             }
@@ -335,6 +337,14 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
         }
         item.itemModel(mapped.asString());
         return true;
+    }
+
+    // BTC: override_data only changes the SERVER prototype of a vanilla item, and the rebase at the end of s2c is reached only with
+    // client-bound processors (PREMIUM build). Without it the client keeps its own prototype (e.g. an iron helmet keeps
+    // equippable.asset_id minecraft:iron): re-express the stack against the original prototype, as the PREMIUM path does.
+    private boolean rebaseOverriddenVanilla(Item wrapped) {
+        Object item = ItemStackProxy.INSTANCE.getItem(wrapped.minecraftItem());
+        return rebase(wrapped.minecraftItem(), this.itemManager.originalVanillaItemComponents(item));
     }
 
     static boolean rebase(Object itemStack, @Nullable Object originalPrototype) {
