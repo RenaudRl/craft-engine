@@ -262,11 +262,12 @@ public final class ModernNetworkItemHandler implements NetworkItemHandler {
             wrapped.setSparrowTagComponent(DataComponentTypes.CUSTOM_DATA, customData);
             forceReturn = true;
         }
-        if (customItemDefinition != null && customItemDefinition.hasClientBoundProcessor()) {
-            Object clientItem = ItemStackProxy.INSTANCE.getItem(wrapped.minecraftItem());
-            if (rebase(wrapped.minecraftItem(), this.itemManager.originalVanillaItemComponents(clientItem))) {
-                forceReturn = true;
-            }
+        // BTC: override_data only changes the SERVER prototype of a vanilla item; without client-bound processors (PREMIUM build)
+        // the client would keep its own prototype (e.g. an iron helmet keeps equippable.asset_id minecraft:iron). Rebase every stack,
+        // vanilla or custom: it is a cheap no-op (map miss) for items that have no override_data.
+        Object clientItem = ItemStackProxy.INSTANCE.getItem(wrapped.minecraftItem());
+        if (rebase(wrapped.minecraftItem(), this.itemManager.originalVanillaItemComponents(clientItem))) {
+            forceReturn = true;
         }
         return forceReturn ? Optional.of(wrapped) : Optional.empty();
     }
