@@ -20,7 +20,9 @@ import com.sk89q.worldedit.function.mask.BlockMask;
 import com.sk89q.worldedit.function.mask.ExistingBlockMask;
 import com.sk89q.worldedit.function.mask.Mask;
 import com.sk89q.worldedit.function.operation.Operation;
+import com.sk89q.worldedit.function.operation.OperationQueue;
 import com.sk89q.worldedit.function.operation.Operations;
+import com.sk89q.worldedit.function.operation.RunContext;
 import com.sk89q.worldedit.function.pattern.BlockPattern;
 import com.sk89q.worldedit.function.pattern.Pattern;
 import com.sk89q.worldedit.function.visitor.RegionVisitor;
@@ -253,6 +255,23 @@ final class FastAsyncWorldEditDelegate extends AbstractDelegateExtent {
     public @Nullable Operation commit() {
         saveAllChunks();
         Operation operation = super.commit();
+        // BTC: super.commit() only returns FAWE's lazy flush; injecting now would be undone when the flush
+        // swaps in fresh LevelChunkSections, so inject once that operation has run.
+        Operation inject = new Operation() {
+            @Override
+            public Operation resume(RunContext run) {
+                injectBrokenChunks();
+                return null;
+            }
+
+            @Override
+            public void cancel() {
+            }
+        };
+        return operation == null ? inject : new OperationQueue(operation, inject);
+    }
+
+    private void injectBrokenChunks() {
         List<ChunkPos> chunks = new ArrayList<>(this.brokenChunks);
         this.brokenChunks.clear();
         Object worldServer = this.ceWorld().world().minecraftWorld();
@@ -263,7 +282,6 @@ final class FastAsyncWorldEditDelegate extends AbstractDelegateExtent {
             if (loaded == null) continue;
             injectLevelChunk(chunkSource, loaded);
         }
-        return operation;
     }
 
     private void processBlock(int blockX, int blockY, int blockZ, BaseBlock newBlock, BaseBlock oldBlock) {
