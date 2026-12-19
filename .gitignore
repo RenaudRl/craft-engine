@@ -36,3 +36,8 @@ build/
 /server/
 /buildSrc/.kotlin/
 /target
+
+# Sorties de build Eclipse/IDE, regenerees. 19/12/2026.
+/bin/
+/*/bin/
+/bukkit/*/bin/
